@@ -1,0 +1,9 @@
+{
+  "_comment": "aliases: what the Arduino sends -> canonical sensor_id stored in bays.sensor_id. expected: sensors that must send heartbeats.",
+  "aliases": {
+    "1": "wsm-a1",
+    "2": "wsm-a2",
+    "3": "wsm-a3"
+  },
+  "expected": ["wsm-a1", "wsm-a2", "wsm-a3"]
+}

@@ -36,6 +36,7 @@ Run these files in this order in the Supabase SQL editor:
 7. `sql/007_reserve_bay.sql`
 8. `sql/008_sensor_link.sql`
 9. `sql/009_tighten_grants.sql`
+10. `sql/010_sensor_health.sql` (dead sensor flag, adds `sensor_offline` to `bay_status`)
 
 009 removes the default execute grant from the authenticated role on issue_ticket and reserve_bay.
 
@@ -98,6 +99,15 @@ python bridge.py --simulate wsm-a1 occupied
 ```
 
 Use `free` instead of `occupied` for a free reading. This command sends an actual request to Supabase, so it must not be used against a real database unless that is intended.
+
+### Gateway features
+
+* Reconnects to the serial port with backoff and re-scans for `ttyACM*`/`ttyUSB*` after a replug.
+* `sensors.json` maps ids sent by the Arduino to the `sensor_id` in the database and lists the sensors that must send heartbeats.
+* Readings are written to a local SQLite file first. If Supabase is unreachable they stay there and only the latest state per sensor is sent when it returns.
+* A sensor silent for `HEARTBEAT_TIMEOUT` seconds (default 15) is flagged dead through `report_sensor_health`. The Arduino should resend each state every few seconds.
+* Simulator, with no hardware: `python bridge.py --sim` prints fake events and sends nothing. Add `--sim-kill wsm-a2` to make a sensor go silent, and `--live` to really send to Supabase.
+* Tests: `python -m pip install pytest && python -m pytest tests`.
 
 ## Status
 

@@ -54,3 +54,6 @@ arduino_cache/
 .DS_Store
 Thumbs.db
 *.log
+
+# Gateway offline buffer
+*.sqlite3
