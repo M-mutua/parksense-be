@@ -1,3 +1,56 @@
-.venv/
-__pycache__/
+# Environment and secrets
 .env
+.env.*
+!.env.example
+
+# Python backend and gateway
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+
+# JavaScript and TypeScript frontend
+node_modules/
+.npm/
+.pnpm-store/
+.yarn/cache/
+.yarn/unplugged/
+.yarn/install-state.gz
+.yarn/build-state.yml
+.next/
+.nuxt/
+.svelte-kit/
+.vite/
+.turbo/
+*.tsbuildinfo
+coverage/
+dist/
+build/
+
+# Embedded and IoT build output
+.pio/
+.arduino/
+arduino_build/
+arduino_cache/
+*.elf
+*.hex
+*.bin
+*.uf2
+*.map
+*.eep
+*.lst
+
+# Local tooling and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
