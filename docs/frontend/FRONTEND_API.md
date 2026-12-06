@@ -163,8 +163,26 @@ All times are stored in UTC. Convert them to `Africa/Nairobi` before displaying 
 
 Use the timestamps from `bay_status` to calculate reservation and free period countdowns in the browser. Refresh `bay_status` every 3 seconds until Realtime is available.
 
-## What the frontend cannot do yet
+## Read a ticket
 
-With the publishable key, the frontend cannot read or write tickets and payments directly. There is not yet a read function for a ticket's status, bay, times, or amount due. The frontend also cannot pay. M-Pesa payment processing is planned as an Edge Function with a Daraja STK push and callback.
+```js
+const { data, error } = await supabase.rpc('get_ticket', { p_ticket_id: ticketId })
+```
+
+`data[0]` has `ticket_id, ticket_no, location_id, bay_id, bay_label, status, entered_at, reserved_until, parked_at, exited_at, amount_kes, payment_status`. While `status` is `exited`, `amount_kes` is the live amount due. Poll every 3 seconds after reserving. `status` moves to `exited` when the car leaves, then `paid`.
+
+## Pay by M-Pesa (PayHero)
+
+When the ticket is `exited` and `amount_kes` is above 0:
+
+```js
+const { error } = await supabase.functions.invoke('pay-start', {
+  body: { ticket_id: ticketId, phone: '0712345678' }
+})
+```
+
+The driver gets an M-Pesa prompt. Keep polling `get_ticket`. `payment_status` becomes `success` (and `status` becomes `paid`) or `failed`. While waiting, also call `supabase.functions.invoke('pay-status', { body: { ticket_id } })` each poll so a late PayHero webhook never blocks the driver. Errors from `pay-start` carry a safe message in `{ error }`.
+
+If `amount_kes` is 0, call `supabase.rpc('settle_free_exit', { p_ticket_id: ticketId })` to close the ticket.
 
 Never put the Supabase secret key in frontend code. It belongs only on the gateway laptop.

@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { appConfig } from '../config'
-import type { BayStatusRecord, Location, ParkingApi, Ticket } from '../domain/types'
+import type { BayStatusRecord, Location, ParkingApi, PaymentStatus, Ticket } from '../domain/types'
 
 export class BackendOperationError extends Error {
   constructor(message: string) {
@@ -27,6 +27,16 @@ function backendError(error: { message?: string } | null, fallback: string): Bac
   if (message.includes('Cannot reserve this bay')) return new BackendOperationError('That bay is no longer available. Refresh availability and choose another bay.')
   if (message.includes('Failed to fetch') || message.includes('NetworkError')) return new BackendOperationError('We could not reach the parking service. Check your connection and try again.')
   return new BackendOperationError(fallback)
+}
+
+// Edge Function errors carry a driver-safe message in the JSON body.
+async function functionErrorMessage(error: unknown, fallback: string): Promise<string> {
+  const response = (error as { context?: Response }).context
+  if (response && typeof response.json === 'function') {
+    const body = await response.json().catch(() => null)
+    if (body && typeof body.error === 'string') return body.error
+  }
+  return fallback
 }
 
 class SupabaseParkingApi implements ParkingApi {
@@ -64,16 +74,28 @@ class SupabaseParkingApi implements ParkingApi {
     return unwrapRpc<string>(data, 'Bay reservation')
   }
 
-  async getTicket(): Promise<Ticket> {
-    throw new BackendOperationError('Ticket status is not available from the production backend yet.')
+  async getTicket(ticketId: string): Promise<Ticket> {
+    const { data, error } = await this.client.rpc('get_ticket', { p_ticket_id: ticketId })
+    if (error) throw backendError(error, 'We could not load your ticket. Please try again.')
+    const row = unwrapRpc<Omit<Ticket, 'amount_kes'> & { amount_kes: number | string | null }>(data, 'Ticket lookup')
+    return { ...row, amount_kes: row.amount_kes === null ? null : Number(row.amount_kes) }
   }
 
-  async calculateCharge(): Promise<number> {
-    throw new BackendOperationError('Charge calculation is not available from the production backend yet.')
+  async settleFreeExit(ticketId: string): Promise<boolean> {
+    const { data, error } = await this.client.rpc('settle_free_exit', { p_ticket_id: ticketId })
+    if (error) throw backendError(error, 'We could not complete your exit. Please try again.')
+    return data === true
   }
 
-  async startPayment(): Promise<void> {
-    throw new BackendOperationError('M-Pesa payment is not available from the production backend yet.')
+  async startPayment(ticketId: string, phone: string): Promise<void> {
+    const { error } = await this.client.functions.invoke('pay-start', { body: { ticket_id: ticketId, phone } })
+    if (error) throw new BackendOperationError(await functionErrorMessage(error, 'We could not start the M-Pesa payment. Please try again.'))
+  }
+
+  async checkPayment(ticketId: string): Promise<PaymentStatus | null> {
+    const { data, error } = await this.client.functions.invoke('pay-status', { body: { ticket_id: ticketId } })
+    if (error) return null
+    return (data?.payment_status ?? null) as PaymentStatus | null
   }
 
   async reset(): Promise<void> {

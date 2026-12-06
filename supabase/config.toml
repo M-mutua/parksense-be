@@ -1,0 +1,6 @@
+project_id = "parksense"
+
+# PayHero calls this with no Supabase JWT. It is protected by a secret in the
+# callback URL, and the result is re-checked with PayHero before it is used.
+[functions.payhero-callback]
+verify_jwt = false

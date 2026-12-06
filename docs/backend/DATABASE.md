@@ -58,7 +58,10 @@ Each row records a payment for a ticket.
 * `ticket_id`: foreign key to `tickets`.
 * `method`: payment method, with a default of `mpesa`.
 * `amount_kes`: payment amount.
-* `mpesa_checkout_request_id`: M-Pesa checkout request id, when available, and unique.
+* `mpesa_checkout_request_id`: M-Pesa checkout request id from PayHero, when available, and unique.
+* `payhero_reference`: PayHero's transaction reference, unique. Used to ask PayHero for the real result.
+* `phone_last4`: last 4 digits of the paying phone. The full number is never stored.
+* `failure_reason`, `updated_at`: why a payment failed, and when it last changed.
 * `mpesa_receipt`: M-Pesa receipt, when available, and unique.
 * `status`: `pending`, `success`, or `failed`. The default is `pending`.
 * `created_at`: payment creation time.
@@ -120,7 +123,7 @@ The SQL revokes execute from `public`, `anon`, and `authenticated`, and grants e
 
 1. Sensor state in `bays.sensor_occupied` is separate from booking state in `tickets`. The public view combines them.
 2. A car leaving frees the bay immediately by changing the ticket to `exited`. Payment closes the ticket afterwards.
-3. Reservation and ticket logic live in database functions, called Option A. This keeps the logic simple and atomic. Edge Functions are planned only for M-Pesa.
+3. Reservation and ticket logic live in database functions, called Option A. This keeps the logic simple and atomic. Edge Functions are used only for PayHero M-Pesa payments.
 4. Each location has one flat hourly rate. Pricing is not tiered in this version.
 5. All times use UTC. Kenya is UTC plus 3, so the frontend converts times to `Africa/Nairobi` when displaying them.
 
@@ -131,3 +134,15 @@ The SQL revokes execute from `public`, `anon`, and `authenticated`, and grants e
 3. The secret key lives only on the gateway laptop. A leak would give full database access.
 4. Rates are estimates, and pricing is a flat rate simplification.
 5. Error messages are deliberately generic.
+
+
+## Payment functions (011_payments.sql)
+
+* `calculate_charge(ticket_id)`: whole hours after the free minutes, at the location rate. Internal, `service_role` only.
+* `get_ticket(ticket_id)`: anon. Returns one ticket with bay label, times, amount due and latest payment status. Lookup is by the secret ticket id only.
+* `settle_free_exit(ticket_id)`: anon. Marks an `exited` ticket `paid` when the charge is 0.
+* `begin_payment(ticket_id, phone_last4)`: `service_role`. Needs an `exited` ticket and a charge above 0. Refuses a second prompt within 90 seconds. At most one `pending` payment per ticket.
+* `attach_payhero_ref(...)`: `service_role`. Saves PayHero's reference after the STK push is queued.
+* `complete_payment(payment_id, success, receipt, reason)`: `service_role`. Idempotent. On success the payment is `success` and the ticket is `paid`.
+
+Charge examples at 30 free minutes and 100 KES per hour: 30 min costs 0, 31 min costs 100, 90 min costs 100, 130 min costs 200.

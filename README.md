@@ -19,7 +19,7 @@ More detail is in [FRONTEND_API.md](FRONTEND_API.md) and [DATABASE.md](DATABASE.
 5. The frontend reads public locations, bays, and the `bay_status` view with the publishable key.
 6. The frontend creates a ticket and reserves a bay through database functions.
 7. The sensor changes the ticket from reserved to parked when a car arrives, then to exited when the car leaves.
-8. M-Pesa payment processing is planned for an Edge Function. The frontend cannot pay yet.
+8. After exit, the driver pays by M-Pesa through PayHero. The `pay-start` Edge Function sends the STK push, and `payhero-callback` / `pay-status` confirm the result with PayHero and close the ticket.
 
 Sensor occupancy and booking state are stored separately. The `bay_status` view combines them for the public dashboard.
 
@@ -37,6 +37,7 @@ Run these files in this order in the Supabase SQL editor:
 8. `sql/008_sensor_link.sql`
 9. `sql/009_tighten_grants.sql`
 10. `sql/010_sensor_health.sql` (dead sensor flag, adds `sensor_offline` to `bay_status`)
+11. `sql/011_payments.sql` (charge calculation, `get_ticket`, PayHero payment functions)
 
 009 removes the default execute grant from the authenticated role on issue_ticket and reserve_bay.
 
@@ -133,3 +134,20 @@ Remaining, with owners to be decided by the team:
 7. [ ] Agree sensor IDs and the serial JSON format with the hardware team. Ask the hardware to resend each bay state every few seconds so a lost update can correct itself.
 8. [ ] Invite the other backend members to the Supabase project. Agree that SQL changes go through one person as numbered files in the `sql` folder.
 9. [ ] Check the 2 minute demo timeout and the placeholder rates before the demo.
+
+
+## PayHero payments setup
+
+Payment code is in `supabase/functions/` (`pay-start`, `pay-status`, `payhero-callback`) and `backend/sql/011_payments.sql`.
+
+1. Create a PayHero account, add an M-Pesa payment channel, and note the channel id and the API username and password.
+2. Set the secrets. Never commit them and never put them in the frontend:
+
+```sh
+supabase secrets set PAYHERO_API_USERNAME='<USERNAME>' PAYHERO_API_PASSWORD='<PASSWORD>' PAYHERO_CHANNEL_ID='<CHANNEL_ID>' PAYHERO_CALLBACK_SECRET="$(openssl rand -hex 24)"
+```
+
+3. Deploy: `supabase functions deploy pay-start pay-status payhero-callback`. `config.toml` already turns off JWT checks for `payhero-callback` only.
+4. Test with a small real amount such as KES 1. PayHero has no sandbox. Use the gateway simulator to move a ticket to `exited`.
+
+The amount charged is always computed in the database (`calculate_charge`). The callback body is never trusted: the server asks PayHero for the transaction status before marking anything paid.

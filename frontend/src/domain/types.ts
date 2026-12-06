@@ -1,6 +1,8 @@
 export type BayStatus = 'free' | 'reserved' | 'occupied'
 export type TicketStatus = 'issued' | 'reserved' | 'parked' | 'exited' | 'paid' | 'expired'
 
+export type PaymentStatus = 'pending' | 'success' | 'failed'
+
 export interface Location {
   id: string
   name: string
@@ -34,7 +36,7 @@ export interface Ticket {
   parked_at: string | null
   exited_at: string | null
   amount_kes: number | null
-  payment_status: 'pending' | 'success' | 'failed' | null
+  payment_status: PaymentStatus | null
 }
 
 export interface ParkingApi {
@@ -43,7 +45,11 @@ export interface ParkingApi {
   issueTicket(locationId: string): Promise<Pick<Ticket, 'ticket_id' | 'ticket_no'>>
   reserveBay(ticketId: string, bayId: string): Promise<string>
   getTicket(ticketId: string): Promise<Ticket>
-  calculateCharge(ticketId: string): Promise<number>
-  startPayment(ticketId: string): Promise<void>
+  /** Closes an exited ticket with nothing to pay. Returns true if it was closed. */
+  settleFreeExit(ticketId: string): Promise<boolean>
+  /** Sends the M-Pesa prompt to the driver's phone. */
+  startPayment(ticketId: string, phone: string): Promise<void>
+  /** Asks the server to re-check a pending payment with PayHero. */
+  checkPayment(ticketId: string): Promise<PaymentStatus | null>
   reset(): Promise<void>
 }
