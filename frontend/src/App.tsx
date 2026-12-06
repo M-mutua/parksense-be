@@ -76,6 +76,9 @@ function App({ api }: { api: ParkingApi }) {
   const [step, setStep] = useState<FlowStep>('find')
   const [now, setNow] = useState(Date.now())
   const [amount, setAmount] = useState<number | null>(null)
+  const [phone, setPhone] = useState('')
+  const [payState, setPayState] = useState<'idle' | 'sending' | 'waiting'>('idle')
+  const [payStartedAt, setPayStartedAt] = useState(0)
   const [searchQuery, setSearchQuery] = useState('')
   const [topSearchFocused, setTopSearchFocused] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null)
@@ -102,6 +105,50 @@ function App({ api }: { api: ParkingApi }) {
     return () => window.clearInterval(timer)
   }, [ticket, selectedLocation])
 
+  // Follow the ticket once a bay is reserved: sensor events move it to "exited",
+  // then payment moves it to "paid". PayHero is re-checked server-side while waiting.
+  useEffect(() => {
+    const ticketId = ticket?.ticket_id
+    if (!ticketId || (step !== 'park' && step !== 'pay')) return
+    let cancelled = false
+    const poll = async () => {
+      try {
+        if (payState === 'waiting') await api.checkPayment(ticketId)
+        const latest = await api.getTicket(ticketId)
+        if (cancelled) return
+        setTicket((current) => {
+          if (!current || current.ticket_id !== ticketId) return current
+          const merged = { ...latest, bay_label: current.bay_label ?? latest.bay_label }
+          return JSON.stringify(merged) === JSON.stringify(current) ? current : merged
+        })
+        if (latest.status === 'exited' && latest.amount_kes === 0) { await api.settleFreeExit(ticketId); return }
+        if (latest.status === 'exited') { setAmount(latest.amount_kes); setStep('pay') }
+        if (latest.status === 'paid') { setAmount(latest.amount_kes ?? 0); setPayState('idle'); setStep('complete') }
+        if (latest.status === 'expired') { setNotice({ tone: 'error', text: 'Your reservation expired. Start a new ticket to reserve a bay.' }); setTicket(null); setSelectedBay(null); setStep('find') }
+        if (payState === 'waiting' && latest.payment_status === 'failed') {
+          setPayState('idle'); setNotice({ tone: 'error', text: 'The M-Pesa payment was cancelled or did not go through. You can try again.' })
+        } else if (payState === 'waiting' && Date.now() - payStartedAt > 120000) {
+          setPayState('idle'); setNotice({ tone: 'error', text: 'We did not receive a payment confirmation. If money left your account, wait a minute and refresh before retrying.' })
+        }
+      } catch { /* keep the last known state; the next poll retries */ }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 3000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [api, ticket?.ticket_id, step, payState, payStartedAt])
+
+  const payNow = async () => {
+    if (!ticket) return
+    setNotice(null); setPayState('sending')
+    try {
+      await api.startPayment(ticket.ticket_id, phone)
+      setPayStartedAt(Date.now()); setPayState('waiting')
+      setNotice({ tone: 'info', text: 'Check your phone and enter your M-Pesa PIN to approve the payment.' })
+    } catch (error) {
+      setPayState('idle'); setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'We could not start the M-Pesa payment.' })
+    }
+  }
+
   const createTicket = async () => {
     if (!selectedLocation) return
     setNotice(null)
@@ -120,7 +167,7 @@ function App({ api }: { api: ParkingApi }) {
     } catch (error) { setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'That bay is no longer available.' }); await refresh() }
   }
 
-  const reset = () => { setTicket(null); setSelectedBay(null); setAmount(null); setStep('find'); setNotice({ tone: 'info', text: 'Ready to start a new parking session.' }); void refresh() }
+  const reset = () => { setTicket(null); setSelectedBay(null); setAmount(null); setPayState('idle'); setStep('find'); setNotice({ tone: 'info', text: 'Ready to start a new parking session.' }); void refresh() }
 
   const chooseLocation = async (nextLocation: Location | null) => {
     if (!nextLocation) {
@@ -197,7 +244,7 @@ function App({ api }: { api: ParkingApi }) {
 
             {step === 'park' && <div className="session-panel"><div className="session-hero"><div className="parked-orbit"><span><Icon name="clock" size={34} /></span></div><div><span className="mini-label">Waiting for your arrival</span><h4>{activeBay ? `Bay ${activeBay.label}` : 'Your reserved bay'}</h4><p>Drive to your reserved bay. Live sensor updates will appear here when ticket status is available.</p></div></div><div className="metric-row"><div><small>Location</small><strong>{location?.name}</strong></div><div><small>Reserved for</small><strong>{formatCountdown(activeBay?.reserved_until ?? ticket?.reserved_until ?? null, now)}</strong></div><div><small>Ticket</small><strong>{ticket?.ticket_no}</strong></div></div></div>}
 
-            {step === 'pay' && <div className="payment-panel"><div className="payment-icon"><Icon name="wallet" size={27} /></div><span className="mini-label">Parking charge</span><h4>Payment unavailable</h4><p>Payment and charge calculation will appear here when the production payment service is enabled.</p><div className="inline-error">The backend does not expose charge or payment operations yet.</div></div>}
+            {step === 'pay' && <div className="payment-panel"><div className="payment-icon"><Icon name="wallet" size={27} /></div><span className="mini-label">Parking charge</span><h4>KES {(amount ?? ticket?.amount_kes ?? 0).toLocaleString()}</h4><p>{payState === 'waiting' ? 'We sent an M-Pesa prompt to your phone. Enter your PIN to finish. This page updates on its own.' : 'Enter the Safaricom number to charge. You will get an M-Pesa prompt to approve.'}</p>{payState !== 'waiting' && <div className="payment-actions"><input className="phone-input" type="tel" inputMode="tel" autoComplete="tel" placeholder="0712 345 678" aria-label="M-Pesa phone number" value={phone} onChange={(event) => setPhone(event.target.value)} /><button className="primary-button" disabled={payState === 'sending' || phone.replace(/\D/g, '').length < 9} onClick={() => void payNow()}>{payState === 'sending' ? 'Sending prompt…' : 'Pay with M-Pesa'} <Icon name="arrow" size={16} /></button></div>}{payState === 'waiting' && <div className="payment-actions"><span className="mini-label">Waiting for confirmation…</span></div>}</div>}
 
             {step === 'complete' && <div className="complete-panel"><div className="success-orbit"><Icon name="check" size={30} className="draw-check" /></div><span className="mini-label">{amount === 0 ? 'No payment required' : 'Payment confirmed'}</span><h4>{amount === 0 ? 'Exit confirmed.' : 'Safe travels.'}</h4><p>{amount === 0 ? 'Your due amount was KES 0, so your parking exit was completed automatically.' : 'Your parking session is complete. Here is your receipt summary.'}</p><div className="receipt-summary"><div><span>Ticket</span><strong>{ticket?.ticket_no}</strong></div><div><span>Location</span><strong>{location?.name}</strong></div><div><span>{amount === 0 ? 'Amount due' : 'Amount paid'}</span><strong>KES {(amount ?? ticket?.amount_kes ?? 0).toLocaleString()}</strong></div></div><button className="secondary-button" onClick={() => void reset()}>Start another session <Icon name="arrow" size={16} /></button></div>}
           </section>

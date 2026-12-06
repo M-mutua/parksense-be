@@ -410,3 +410,7 @@ body, .app-shell, .booking-section, .how-section { background: #f4f7ff; }
 .hero h1 em { color: #ff6a32; }
 .hero-actions .primary-button { color: #fff; background: #ff5b20; border-color: #ff5b20; box-shadow: 0 12px 24px #11111b44; }
 .hero-actions .primary-button:hover { background: #ed4c14; }
+
+.phone-input { width: min(280px, 100%); min-height: 46px; padding: 0 16px; font: 600 16px Urbanist, sans-serif; text-align: center; color: var(--ink); background: #fff; border: 1px solid #ddd4ff; border-radius: 999px; }
+.phone-input:focus { outline: 2px solid #ff5b20; outline-offset: 2px; }
+.payment-panel .primary-button:disabled { opacity: .55; cursor: not-allowed; transform: none; }
