@@ -38,8 +38,10 @@ Run these files in this order in the Supabase SQL editor:
 9. `backend/sql/009_tighten_grants.sql`
 10. `backend/sql/010_sensor_health.sql` (dead sensor flag, adds `sensor_offline` to `bay_status`)
 11. `backend/sql/011_payments.sql` (charge calculation, `get_ticket`, PayHero payment functions)
+12. `backend/sql/012_presentation_config.sql` (temporary 3-minute free period, KES 1 seeded rates, and minimum-hour charge calculation)
 
 009 removes the default execute grant from the authenticated role on issue_ticket and reserve_bay.
+012 is the temporary presentation configuration. The rollback is in `backend/sql/rollback_012_presentation_config.sql`.
 
 The order matters. The first file creates the tables. Later files add policies, sample data, the view, and database functions. `008_sensor_link.sql` adds the final `exited` ticket status and creates `update_bay_sensor`. `009_tighten_grants.sql` tightens the function grants.
 
@@ -47,11 +49,11 @@ The order matters. The first file creates the tables. Later files add policies, 
 
 The SQL seeds 4 locations and 17 bays.
 
-* `003_seed.sql` creates West Side Mall in Nakuru, a mall with 3 bays and a rate of 100 KES per hour. This rate is an estimate because no published rate was found.
-* `003_seed.sql` creates Sarit Centre in Nairobi, a mall with 5 bays and a rate of 100 KES per hour. This approximates its published tiered tariff.
-* `004_more_seed.sql` creates Lanet Fresh Supermarket in Nakuru, a supermarket with 4 bays and a rate of 50 KES per hour, and Rift Valley Airfield in Nakuru, an airport with 5 bays and a rate of 200 KES per hour. Both are made up with placeholder rates.
+* `003_seed.sql` creates West Side Mall in Nakuru, a mall with 3 bays and a temporary presentation rate of KES 1 per hour. The normal reference rate is an estimate because no published rate was found.
+* `003_seed.sql` creates Sarit Centre in Nairobi, a mall with 5 bays and a temporary presentation rate of KES 1 per hour. The normal reference rate approximates its published tiered tariff.
+* `004_more_seed.sql` creates Lanet Fresh Supermarket in Nakuru, a supermarket with 4 bays, and Rift Valley Airfield in Nakuru, an airport with 5 bays. Both use a temporary presentation rate of KES 1 per hour; their normal reference rates are KES 50 and KES 200.
 * West Side Mall and Sarit Centre are real venues.
-* All four locations use 30 free minutes and a 2 minute reservation timeout for the demo.
+* The presentation configuration uses 3 free minutes, KES 1 per hour at all four locations, and a 2 minute reservation timeout for the demo. The backend charges KES 0 through 3 minutes, then at least one hourly rate for any positive billable duration.
 * `008_sensor_link.sql` sets sensor ids `wsm-a1`, `wsm-a2`, and `wsm-a3` on the West Side Mall bays. These names must be agreed with the hardware team.
 
 ## Gateway setup and run
@@ -130,7 +132,7 @@ Remaining, with owners to be decided by the team:
 3. [ ] Clean up tickets that stay issued forever when a driver never picks a bay.
 4. [ ] Agree sensor IDs and the serial JSON format with the hardware team. Ask the hardware to resend each bay state every few seconds so a lost update can correct itself.
 5. [ ] Invite the other backend members to the Supabase project. Agree that SQL changes go through one person as numbered files in the `backend/sql` folder.
-6. [ ] Check the 2 minute demo timeout and the placeholder rates before the demo.
+6. [ ] Apply and verify the temporary presentation configuration before the demo, then restore it afterwards.
 
 
 ## PayHero payments setup
@@ -145,49 +147,16 @@ supabase secrets set PAYHERO_API_USERNAME='<USERNAME>' PAYHERO_API_PASSWORD='<PA
 ```
 
 3. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` must be available to the Edge Functions. Supabase normally provides these hosted-function values; verify their presence by name only.
-4. Deploy: `supabase functions deploy pay-start pay-status payhero-callback`. `config.toml` already turns off JWT checks for `payhero-callback` only.
+4. Deploy each function from the repository root: `supabase functions deploy pay-start`, `supabase functions deploy pay-status`, and `supabase functions deploy payhero-callback`. `config.toml` turns off JWT checks for `payhero-callback` only; the other two keep JWT verification enabled.
 5. If using a custom public HTTPS domain, set the server-side `PAYHERO_CALLBACK_URL` to the public route that forwards to `payhero-callback` and preserves the `secret` query parameter. Otherwise the function uses the Supabase Edge Function URL automatically.
 6. Do not test a real payment until the callback route, secrets and PayHero channel have been verified. PayHero's STK Push documentation does not specify a minimum amount; its payment-button example uses amount 1, but that does not prove that every M-Pesa channel accepts a KES 1 STK transaction.
 
 The amount charged is always computed in the database (`calculate_charge`). The callback body is never trusted: the server asks PayHero for the transaction status before marking anything paid.
 
-### Temporary presentation pricing
+### Temporary presentation configuration
 
-Do not apply this to the live database while tickets are active. First record the current rates and confirm that no location has a `reserved`, `parked`, or `exited` ticket. The repository seed rates are West Side Mall 100 KES, Sarit Centre 100 KES, Lanet Fresh Supermarket 50 KES, and Rift Valley Airfield 200 KES.
+`backend/sql/012_presentation_config.sql` is a forward migration for the already-populated database. It previews the four exact seeded locations, verifies their expected original values (30 free minutes and rates of 100, 100, 50, and 200 KES), refuses to continue if those values differ or if a `reserved`, `parked`, or `exited` ticket exists, and then changes only those locations to 3 free minutes and KES 1 per hour. It also replaces the authoritative `calculate_charge` function so a positive billable duration charges at least one commenced hour. It does not modify tickets or payments.
 
-After saving the actual pre-presentation rates, and only during a controlled presentation window, the update is:
+Fresh seed deployments use the temporary values directly in `003_seed.sql` and `004_more_seed.sql`. Do not apply the forward migration to a live database until the presentation window is approved; these instructions are not executed by the application task.
 
-```sql
-begin;
-
-select l.name, l.rate_per_hour_kes,
-       count(t.id) filter (where t.status in ('reserved', 'parked', 'exited')) as active_ticket_count
-from locations l
-left join tickets t on t.location_id = l.id
-where l.name in ('West Side Mall', 'Sarit Centre', 'Lanet Fresh Supermarket', 'Rift Valley Airfield')
-group by l.id, l.name, l.rate_per_hour_kes
-order by l.name;
-
--- Proceed only when active_ticket_count is zero for every row.
-update locations
-set rate_per_hour_kes = 1
-where name in ('West Side Mall', 'Sarit Centre', 'Lanet Fresh Supermarket', 'Rift Valley Airfield');
-
-commit;
-```
-
-Rollback using the rates recorded before the presentation:
-
-```sql
-begin;
-update locations set rate_per_hour_kes = case name
-  when 'West Side Mall' then 100
-  when 'Sarit Centre' then 100
-  when 'Lanet Fresh Supermarket' then 50
-  when 'Rift Valley Airfield' then 200
-end
-where name in ('West Side Mall', 'Sarit Centre', 'Lanet Fresh Supermarket', 'Rift Valley Airfield');
-commit;
-```
-
-These statements are instructions only; no pricing update is executed by the application task.
+The exact rollback is `backend/sql/rollback_012_presentation_config.sql`. It restores the four original rates, the 30-minute default and location values, and the original charge function. Confirm that presentation tickets are no longer active before running it.

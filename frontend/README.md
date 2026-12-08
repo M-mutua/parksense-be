@@ -4,15 +4,15 @@ Production React/Vite frontend for the ParkSense Supabase backend.
 
 ## Setup
 
-From this directory:
+From the repository root, keep the existing root `.env.local` file and run:
 
 ```sh
+cd frontend
 npm install
-copy .env.example .env.local
 npm run dev
 ```
 
-Set these values in `.env.local`:
+The Vite configuration reads these values from the repository-root `.env.local`:
 
 ```env
 VITE_SUPABASE_URL=https://your-project.supabase.co

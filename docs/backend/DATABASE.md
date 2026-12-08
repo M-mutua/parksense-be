@@ -16,7 +16,7 @@ Each row is a parking location.
 * `name`: location name.
 * `type`: `mall`, `supermarket`, or `airport`.
 * `city`: city name.
-* `free_minutes`: free parking time in minutes. The table default is 30.
+* `free_minutes`: free parking time in minutes. The historical table default is 30; the temporary presentation migration changes the deployed default and seeded locations to 3.
 * `rate_per_hour_kes`: one hourly rate in Kenyan shillings.
 * `reserve_timeout_minutes`: how long a reservation lasts. The table default is 5. The demo seed data sets it to 2.
 
@@ -136,13 +136,13 @@ The SQL revokes execute from `public`, `anon`, and `authenticated`, and grants e
 5. Error messages are deliberately generic.
 
 
-## Payment functions (011_payments.sql)
+## Payment functions (011_payments.sql and 012_presentation_config.sql)
 
-* `calculate_charge(ticket_id)`: whole hours after the free minutes, at the location rate. Internal, `service_role` only.
+* `calculate_charge(ticket_id)`: uses confirmed `parked_at` and `exited_at`. The presentation definition charges 0 through the configured free period, then at least one commenced billable hour for any positive remainder, at the location rate. Internal, `service_role` only.
 * `get_ticket(ticket_id)`: anon. Returns one ticket with bay label, times, amount due and latest payment status. Lookup is by the secret ticket id only.
 * `settle_free_exit(ticket_id)`: anon. Marks an `exited` ticket `paid` when the charge is 0.
 * `begin_payment(ticket_id, phone_last4)`: `service_role`. Needs an `exited` ticket and a charge above 0. Refuses a second prompt within 90 seconds. At most one `pending` payment per ticket.
 * `attach_payhero_ref(...)`: `service_role`. Saves PayHero's reference after the STK push is queued.
 * `complete_payment(payment_id, success, receipt, reason)`: `service_role`. Idempotent. On success the payment is `success` and the ticket is `paid`.
 
-Charge examples at 30 free minutes and 100 KES per hour: 30 min costs 0, 31 min costs 100, 90 min costs 100, 130 min costs 200.
+With the presentation configuration (3 free minutes and KES 1 per hour), the charge cases are: 2 minutes = KES 0, 3 minutes exactly = KES 0, 3 minutes 1 second = KES 1, 20 minutes = KES 1, 45 minutes = KES 1, 63 minutes = KES 1, and 63 minutes 1 second = KES 2. The backend calculates these values from the confirmed parking timestamps; the frontend does not calculate the amount.
