@@ -87,9 +87,12 @@ class SupabaseParkingApi implements ParkingApi {
     return data === true
   }
 
-  async startPayment(ticketId: string, phone: string): Promise<void> {
-    const { error } = await this.client.functions.invoke('pay-start', { body: { ticket_id: ticketId, phone } })
+  async startPayment(ticketId: string, phone: string): Promise<number> {
+    const { data, error } = await this.client.functions.invoke('pay-start', { body: { ticket_id: ticketId, phone } })
     if (error) throw new BackendOperationError(await functionErrorMessage(error, 'We could not start the M-Pesa payment. Please try again.'))
+    const amount = Number(data?.amount)
+    if (!Number.isFinite(amount) || amount <= 0) throw new BackendOperationError('The payment service returned an invalid amount. Please try again.')
+    return amount
   }
 
   async checkPayment(ticketId: string): Promise<PaymentStatus | null> {

@@ -23,6 +23,11 @@ Deno.serve(async (req) => {
     return json({ error: 'We could not start the payment. Please try again.' }, 500)
   }
   const payment = Array.isArray(data) ? data[0] : data
+  const amount = Number(payment?.amount)
+  if (!payment || !isUuid(payment.payment_id) || !Number.isFinite(amount) || amount <= 0) {
+    console.error('begin_payment returned invalid data')
+    return json({ error: 'We could not start the payment. Please try again.' }, 500)
+  }
 
   try {
     // PAYHERO_CALLBACK_URL lets a custom domain forward to the payhero-callback function.
@@ -30,17 +35,28 @@ Deno.serve(async (req) => {
       || `${requiredEnv('SUPABASE_URL')}/functions/v1/payhero-callback`
     const callbackUrl = `${callbackBase}?secret=${encodeURIComponent(requiredEnv('PAYHERO_CALLBACK_SECRET'))}`
     const queued = await sendStkPush({
-      amount: Number(payment.amount),
+      amount,
       phone,
       externalReference: payment.payment_id,
       callbackUrl,
     })
-    await db.rpc('attach_payhero_ref', {
+    let { error: attachError } = await db.rpc('attach_payhero_ref', {
       p_payment_id: payment.payment_id,
       p_reference: queued.reference,
       p_checkout_request_id: queued.checkoutRequestId,
     })
-    return json({ payment_id: payment.payment_id, amount: Number(payment.amount) })
+    if (attachError) {
+      ({ error: attachError } = await db.rpc('attach_payhero_ref', {
+        p_payment_id: payment.payment_id,
+        p_reference: queued.reference,
+        p_checkout_request_id: queued.checkoutRequestId,
+      }))
+    }
+    if (attachError) {
+      console.error('attach_payhero_ref failed')
+      return json({ error: 'We could not finish setting up the payment. Please try again.' }, 502)
+    }
+    return json({ payment_id: payment.payment_id, amount })
   } catch (_error) {
     await db.rpc('complete_payment', {
       p_payment_id: payment.payment_id,

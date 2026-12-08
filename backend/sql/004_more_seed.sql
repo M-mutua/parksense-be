@@ -1,8 +1,8 @@
 insert into locations
   (name, type, city, free_minutes, rate_per_hour_kes, reserve_timeout_minutes)
 values
-  ('Lanet Fresh Supermarket', 'supermarket', 'Nakuru', 30, 50,  2),
-  ('Rift Valley Airfield',    'airport',     'Nakuru', 30, 200, 2);
+  ('Lanet Fresh Supermarket', 'supermarket', 'Nakuru', 3, 1, 2),
+  ('Rift Valley Airfield',    'airport',     'Nakuru', 3, 1, 2);
 
 insert into bays (location_id, label)
 select l.id, b.label

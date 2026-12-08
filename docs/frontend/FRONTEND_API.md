@@ -31,8 +31,8 @@ On success, `data` is an array of rows with this shape:
     name: 'West Side Mall',
     type: 'mall',
     city: 'Nakuru',
-    free_minutes: 30,
-    rate_per_hour_kes: 100,
+    free_minutes: 3,
+    rate_per_hour_kes: 1,
     reserve_timeout_minutes: 2
   }
 ]

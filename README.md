@@ -27,19 +27,21 @@ Sensor occupancy and booking state are stored separately. The `bay_status` view 
 
 Run these files in this order in the Supabase SQL editor:
 
-1. `sql/001_tables.sql`
-2. `sql/002_policies.sql`
-3. `sql/003_seed.sql`
-4. `sql/004_more_seed.sql`
-5. `sql/005_bay_status_view.sql`
-6. `sql/006_issue_ticket.sql`
-7. `sql/007_reserve_bay.sql`
-8. `sql/008_sensor_link.sql`
-9. `sql/009_tighten_grants.sql`
-10. `sql/010_sensor_health.sql` (dead sensor flag, adds `sensor_offline` to `bay_status`)
-11. `sql/011_payments.sql` (charge calculation, `get_ticket`, PayHero payment functions)
+1. `backend/sql/001_tables.sql`
+2. `backend/sql/002_policies.sql`
+3. `backend/sql/003_seed.sql`
+4. `backend/sql/004_more_seed.sql`
+5. `backend/sql/005_bay_status_view.sql`
+6. `backend/sql/006_issue_ticket.sql`
+7. `backend/sql/007_reserve_bay.sql`
+8. `backend/sql/008_sensor_link.sql`
+9. `backend/sql/009_tighten_grants.sql`
+10. `backend/sql/010_sensor_health.sql` (dead sensor flag, adds `sensor_offline` to `bay_status`)
+11. `backend/sql/011_payments.sql` (charge calculation, `get_ticket`, PayHero payment functions)
+12. `backend/sql/012_presentation_config.sql` (temporary 3-minute free period, KES 1 seeded rates, and minimum-hour charge calculation)
 
 009 removes the default execute grant from the authenticated role on issue_ticket and reserve_bay.
+012 is the temporary presentation configuration. The rollback is in `backend/sql/rollback_012_presentation_config.sql`.
 
 The order matters. The first file creates the tables. Later files add policies, sample data, the view, and database functions. `008_sensor_link.sql` adds the final `exited` ticket status and creates `update_bay_sensor`. `009_tighten_grants.sql` tightens the function grants.
 
@@ -47,11 +49,11 @@ The order matters. The first file creates the tables. Later files add policies, 
 
 The SQL seeds 4 locations and 17 bays.
 
-* `003_seed.sql` creates West Side Mall in Nakuru, a mall with 3 bays and a rate of 100 KES per hour. This rate is an estimate because no published rate was found.
-* `003_seed.sql` creates Sarit Centre in Nairobi, a mall with 5 bays and a rate of 100 KES per hour. This approximates its published tiered tariff.
-* `004_more_seed.sql` creates Lanet Fresh Supermarket in Nakuru, a supermarket with 4 bays and a rate of 50 KES per hour, and Rift Valley Airfield in Nakuru, an airport with 5 bays and a rate of 200 KES per hour. Both are made up with placeholder rates.
+* `003_seed.sql` creates West Side Mall in Nakuru, a mall with 3 bays and a temporary presentation rate of KES 1 per hour. The normal reference rate is an estimate because no published rate was found.
+* `003_seed.sql` creates Sarit Centre in Nairobi, a mall with 5 bays and a temporary presentation rate of KES 1 per hour. The normal reference rate approximates its published tiered tariff.
+* `004_more_seed.sql` creates Lanet Fresh Supermarket in Nakuru, a supermarket with 4 bays, and Rift Valley Airfield in Nakuru, an airport with 5 bays. Both use a temporary presentation rate of KES 1 per hour; their normal reference rates are KES 50 and KES 200.
 * West Side Mall and Sarit Centre are real venues.
-* All four locations use 30 free minutes and a 2 minute reservation timeout for the demo.
+* The presentation configuration uses 3 free minutes, KES 1 per hour at all four locations, and a 2 minute reservation timeout for the demo. The backend charges KES 0 through 3 minutes, then at least one hourly rate for any positive billable duration.
 * `008_sensor_link.sql` sets sensor ids `wsm-a1`, `wsm-a2`, and `wsm-a3` on the West Side Mall bays. These names must be agreed with the hardware team.
 
 ## Gateway setup and run
@@ -125,15 +127,12 @@ Done and tested:
 
 Remaining, with owners to be decided by the team:
 
-1. [ ] Charge calculation function. The rule decision is pending. The recommended rule is per started hour after the free period. It must use the server clock only.
-2. [ ] M-Pesa payment. Add an Edge Function for the Daraja STK push and a callback endpoint. It needs Safaricom sandbox credentials. The callback is not signed, so accept only callbacks that match a pending payment and make repeated callbacks harmless. Then change the ticket to paid.
-3. [ ] A read function so the ticket page can show its own ticket, including status, bay, times, and amount due, by secret ticket id.
-4. [ ] Live updates. Realtime is not enabled yet. It cannot watch a view, and tickets are locked. Decide between polling `bay_status` and enabling Realtime on a table.
-5. [ ] Flag a car detected in a bay with no ticket. The planned marker belongs in `bay_status`.
-6. [ ] Clean up tickets that stay issued forever when a driver never picks a bay.
-7. [ ] Agree sensor IDs and the serial JSON format with the hardware team. Ask the hardware to resend each bay state every few seconds so a lost update can correct itself.
-8. [ ] Invite the other backend members to the Supabase project. Agree that SQL changes go through one person as numbered files in the `sql` folder.
-9. [ ] Check the 2 minute demo timeout and the placeholder rates before the demo.
+1. [ ] Live updates. Realtime is not enabled yet. The frontend currently polls `bay_status` every 3 seconds.
+2. [ ] Flag a car detected in a bay with no ticket. The planned marker belongs in `bay_status`.
+3. [ ] Clean up tickets that stay issued forever when a driver never picks a bay.
+4. [ ] Agree sensor IDs and the serial JSON format with the hardware team. Ask the hardware to resend each bay state every few seconds so a lost update can correct itself.
+5. [ ] Invite the other backend members to the Supabase project. Agree that SQL changes go through one person as numbered files in the `backend/sql` folder.
+6. [ ] Apply and verify the temporary presentation configuration before the demo, then restore it afterwards.
 
 
 ## PayHero payments setup
@@ -141,13 +140,23 @@ Remaining, with owners to be decided by the team:
 Payment code is in `supabase/functions/` (`pay-start`, `pay-status`, `payhero-callback`) and `backend/sql/011_payments.sql`.
 
 1. Create a PayHero account, add an M-Pesa payment channel, and note the channel id and the API username and password.
-2. Set the secrets. Never commit them and never put them in the frontend:
+2. Set the PayHero secrets server-side. Never commit them and never put them in the frontend:
 
 ```sh
 supabase secrets set PAYHERO_API_USERNAME='<USERNAME>' PAYHERO_API_PASSWORD='<PASSWORD>' PAYHERO_CHANNEL_ID='<CHANNEL_ID>' PAYHERO_CALLBACK_SECRET="$(openssl rand -hex 24)"
 ```
 
-3. Deploy: `supabase functions deploy pay-start pay-status payhero-callback`. `config.toml` already turns off JWT checks for `payhero-callback` only.
-4. Test with a small real amount such as KES 1. PayHero has no sandbox. Use the gateway simulator to move a ticket to `exited`.
+3. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` must be available to the Edge Functions. Supabase normally provides these hosted-function values; verify their presence by name only.
+4. Deploy each function from the repository root: `supabase functions deploy pay-start`, `supabase functions deploy pay-status`, and `supabase functions deploy payhero-callback`. `config.toml` turns off JWT checks for `payhero-callback` only; the other two keep JWT verification enabled.
+5. If using a custom public HTTPS domain, set the server-side `PAYHERO_CALLBACK_URL` to the public route that forwards to `payhero-callback` and preserves the `secret` query parameter. Otherwise the function uses the Supabase Edge Function URL automatically.
+6. Do not test a real payment until the callback route, secrets and PayHero channel have been verified. PayHero's STK Push documentation does not specify a minimum amount; its payment-button example uses amount 1, but that does not prove that every M-Pesa channel accepts a KES 1 STK transaction.
 
 The amount charged is always computed in the database (`calculate_charge`). The callback body is never trusted: the server asks PayHero for the transaction status before marking anything paid.
+
+### Temporary presentation configuration
+
+`backend/sql/012_presentation_config.sql` is a forward migration for the already-populated database. It previews the four exact seeded locations, verifies their expected original values (30 free minutes and rates of 100, 100, 50, and 200 KES), refuses to continue if those values differ or if a `reserved`, `parked`, or `exited` ticket exists, and then changes only those locations to 3 free minutes and KES 1 per hour. It also replaces the authoritative `calculate_charge` function so a positive billable duration charges at least one commenced hour. It does not modify tickets or payments.
+
+Fresh seed deployments use the temporary values directly in `003_seed.sql` and `004_more_seed.sql`. Do not apply the forward migration to a live database until the presentation window is approved; these instructions are not executed by the application task.
+
+The exact rollback is `backend/sql/rollback_012_presentation_config.sql`. It restores the four original rates, the 30-minute default and location values, and the original charge function. Confirm that presentation tickets are no longer active before running it.

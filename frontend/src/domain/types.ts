@@ -48,7 +48,7 @@ export interface ParkingApi {
   /** Closes an exited ticket with nothing to pay. Returns true if it was closed. */
   settleFreeExit(ticketId: string): Promise<boolean>
   /** Sends the M-Pesa prompt to the driver's phone. */
-  startPayment(ticketId: string, phone: string): Promise<void>
+  startPayment(ticketId: string, phone: string): Promise<number>
   /** Asks the server to re-check a pending payment with PayHero. */
   checkPayment(ticketId: string): Promise<PaymentStatus | null>
   reset(): Promise<void>

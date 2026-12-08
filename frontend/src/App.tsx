@@ -11,6 +11,28 @@ const steps: Array<{ id: FlowStep; label: string; short: string }> = [
   { id: 'pay', label: 'Pay & go', short: '04' },
 ]
 
+const ACTIVE_TICKET_STORAGE_KEY = 'parksense.active_ticket_id'
+
+function readActiveTicketId() {
+  try {
+    return window.sessionStorage.getItem(ACTIVE_TICKET_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function saveActiveTicketId(ticketId: string) {
+  try {
+    window.sessionStorage.setItem(ACTIVE_TICKET_STORAGE_KEY, ticketId)
+  } catch { /* session storage may be unavailable in privacy-restricted browsers */ }
+}
+
+function clearActiveTicketId() {
+  try {
+    window.sessionStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY)
+  } catch { /* session storage may be unavailable in privacy-restricted browsers */ }
+}
+
 const dashboardImages = {
   find: '/images/locations/dashboard/find-parking.jpg',
   reserve: '/images/locations/dashboard/reserve-parking.jpg',
@@ -83,6 +105,8 @@ function App({ api }: { api: ParkingApi }) {
   const [topSearchFocused, setTopSearchFocused] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null)
   const [loading, setLoading] = useState(true)
+  const [resumeTicketId] = useState(() => readActiveTicketId())
+  const [resumeAttempted, setResumeAttempted] = useState(false)
 
   const location = locations.find((item) => item.id === selectedLocation)
   const activeBay = bays.find((bay) => bay.bay_id === ticket?.bay_id) ?? selectedBay
@@ -98,6 +122,38 @@ function App({ api }: { api: ParkingApi }) {
   useEffect(() => {
     api.listLocations().then((items) => { setLocations(items); setSelectedLocation(items[0]?.id ?? ''); setLoading(false) }).catch(() => { setNotice({ tone: 'error', text: 'Parking locations could not be loaded.' }); setLoading(false) })
   }, [api])
+
+  useEffect(() => {
+    if (resumeAttempted) return
+    setResumeAttempted(true)
+    if (!resumeTicketId) return
+
+    let cancelled = false
+    void api.getTicket(resumeTicketId).then((latest) => {
+      if (cancelled) return
+      setTicket(latest)
+      setSelectedLocation(latest.location_id)
+      setAmount(latest.amount_kes)
+      if (latest.status === 'paid') setStep('complete')
+      else if (latest.status === 'exited') {
+        setStep('pay')
+        if (latest.payment_status === 'pending') {
+          setPayStartedAt(Date.now())
+          setPayState('waiting')
+        }
+      }
+      else if (latest.status === 'reserved' || latest.status === 'parked') setStep('park')
+      else if (latest.status === 'issued') setStep('reserve')
+      else {
+        clearActiveTicketId()
+        setSelectedBay(null)
+        setStep('find')
+      }
+    }).catch(() => {
+      clearActiveTicketId()
+    })
+    return () => { cancelled = true }
+  }, [api, resumeAttempted, resumeTicketId])
 
   useEffect(() => { void refresh() }, [selectedLocation])
   useEffect(() => {
@@ -124,7 +180,7 @@ function App({ api }: { api: ParkingApi }) {
         if (latest.status === 'exited' && latest.amount_kes === 0) { await api.settleFreeExit(ticketId); return }
         if (latest.status === 'exited') { setAmount(latest.amount_kes); setStep('pay') }
         if (latest.status === 'paid') { setAmount(latest.amount_kes ?? 0); setPayState('idle'); setStep('complete') }
-        if (latest.status === 'expired') { setNotice({ tone: 'error', text: 'Your reservation expired. Start a new ticket to reserve a bay.' }); setTicket(null); setSelectedBay(null); setStep('find') }
+        if (latest.status === 'expired') { clearActiveTicketId(); setNotice({ tone: 'error', text: 'Your reservation expired. Start a new ticket to reserve a bay.' }); setTicket(null); setSelectedBay(null); setStep('find') }
         if (payState === 'waiting' && latest.payment_status === 'failed') {
           setPayState('idle'); setNotice({ tone: 'error', text: 'The M-Pesa payment was cancelled or did not go through. You can try again.' })
         } else if (payState === 'waiting' && Date.now() - payStartedAt > 120000) {
@@ -141,7 +197,8 @@ function App({ api }: { api: ParkingApi }) {
     if (!ticket) return
     setNotice(null); setPayState('sending')
     try {
-      await api.startPayment(ticket.ticket_id, phone)
+      const confirmedAmount = await api.startPayment(ticket.ticket_id, phone)
+      setAmount(confirmedAmount)
       setPayStartedAt(Date.now()); setPayState('waiting')
       setNotice({ tone: 'info', text: 'Check your phone and enter your M-Pesa PIN to approve the payment.' })
     } catch (error) {
@@ -154,6 +211,7 @@ function App({ api }: { api: ParkingApi }) {
     setNotice(null)
     try {
       const result = await api.issueTicket(selectedLocation)
+      saveActiveTicketId(result.ticket_id)
       setTicket(issuedTicket(selectedLocation, result)); setSelectedBay(null); setStep('reserve'); setNotice({ tone: 'success', text: 'Ticket created. Choose a free bay before you arrive.' })
     } catch (error) { setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Unable to create a ticket.' }) }
   }
@@ -167,7 +225,7 @@ function App({ api }: { api: ParkingApi }) {
     } catch (error) { setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'That bay is no longer available.' }); await refresh() }
   }
 
-  const reset = () => { setTicket(null); setSelectedBay(null); setAmount(null); setPayState('idle'); setStep('find'); setNotice({ tone: 'info', text: 'Ready to start a new parking session.' }); void refresh() }
+  const reset = () => { clearActiveTicketId(); setTicket(null); setSelectedBay(null); setAmount(null); setPayState('idle'); setStep('find'); setNotice({ tone: 'info', text: 'Ready to start a new parking session.' }); void refresh() }
 
   const chooseLocation = async (nextLocation: Location | null) => {
     if (!nextLocation) {
@@ -176,10 +234,12 @@ function App({ api }: { api: ParkingApi }) {
       return
     }
     setNotice(null)
+    clearActiveTicketId()
     setSelectedLocation(nextLocation.id)
     setTicket(null); setSelectedBay(null); setAmount(null); setStep('find')
     try {
       const result = await api.issueTicket(nextLocation.id)
+      saveActiveTicketId(result.ticket_id)
       setTicket(issuedTicket(nextLocation.id, result))
       setBays(await api.listBayStatus(nextLocation.id))
       setStep('reserve')
@@ -236,7 +296,7 @@ function App({ api }: { api: ParkingApi }) {
 
             {loading && <div className="loading-state"><span className="spinner" /> Loading locations...</div>}
             {!loading && step === 'find' && <form className="location-search" onSubmit={submitSearch}><Icon name="search" size={17} /><input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search by location, city, or type" aria-label="Filter parking locations" /><span>{filteredLocations.length} result{filteredLocations.length === 1 ? '' : 's'}</span></form>}
-            {!loading && step === 'find' && filteredLocations.length > 0 && <div className="location-grid">{filteredLocations.map((item) => <button key={item.id} className={`location-card ${selectedLocation === item.id ? 'selected' : ''}`} onClick={() => { setSelectedLocation(item.id); setTicket(null); setStep('find') }}><span className="location-icon"><Icon name="location" size={18} /></span><span><strong>{item.name}</strong><small>{item.city} · {item.type}</small></span><span className="location-arrow"><Icon name="arrow" size={16} /></span></button>)}</div>}
+            {!loading && step === 'find' && filteredLocations.length > 0 && <div className="location-grid">{filteredLocations.map((item) => <button key={item.id} className={`location-card ${selectedLocation === item.id ? 'selected' : ''}`} onClick={() => { clearActiveTicketId(); setSelectedLocation(item.id); setTicket(null); setStep('find') }}><span className="location-icon"><Icon name="location" size={18} /></span><span><strong>{item.name}</strong><small>{item.city} · {item.type}</small></span><span className="location-arrow"><Icon name="arrow" size={16} /></span></button>)}</div>}
             {!loading && step === 'find' && filteredLocations.length === 0 && <div className="location-empty"><Icon name="search" size={20} /><strong>No exact match needed.</strong><span>Try a shorter name or nearby city.</span></div>}
             {!loading && step === 'find' && <div className="selection-footer"><div><strong>{location?.name}</strong><span>{availableCount} of {totalBays} bays currently available · {location?.free_minutes} min free</span></div><button className="primary-button" onClick={createTicket}>Get a ticket <Icon name="arrow" size={17} /></button></div>}
 
