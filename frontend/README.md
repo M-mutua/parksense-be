@@ -31,18 +31,19 @@ The frontend uses `src/services/api.ts` as its backend boundary and calls Supaba
 - Reserve a bay with `reserve_bay`.
 - Refresh bay availability every three seconds while the page is open.
 
-The browser keeps the long ticket ID in memory only. It displays the short ticket number and does not log ticket IDs or send them to analytics.
+The browser keeps the long ticket ID in session storage so a page refresh can recover the current ticket from the backend. It displays the short ticket number and does not log ticket IDs or send them to analytics.
 
-## Backend requirements still pending
+## Current backend integration
 
-The current SQL backend does not yet expose the operations required to complete the entire parking journey:
+The frontend now uses the backend operations required for the parking journey:
 
-- A secure ticket-status read by long ticket ID.
+- Secure ticket-status reads by long ticket ID.
 - Server-side charge calculation.
-- M-Pesa payment initiation and callback handling.
-- Payment confirmation and receipt data.
+- M-Pesa payment initiation through PayHero.
+- Callback and polling-based payment confirmation.
+- Free-exit settlement and payment receipt data.
 
-Until those operations exist, the frontend stops after bay reservation and shows a clear backend-availability message instead of using simulated data.
+The frontend still depends on the configured Supabase project, deployed Edge Functions, PayHero secrets, and gateway/sensor events.
 
 ## Commands
 

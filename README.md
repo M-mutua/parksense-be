@@ -27,17 +27,17 @@ Sensor occupancy and booking state are stored separately. The `bay_status` view 
 
 Run these files in this order in the Supabase SQL editor:
 
-1. `sql/001_tables.sql`
-2. `sql/002_policies.sql`
-3. `sql/003_seed.sql`
-4. `sql/004_more_seed.sql`
-5. `sql/005_bay_status_view.sql`
-6. `sql/006_issue_ticket.sql`
-7. `sql/007_reserve_bay.sql`
-8. `sql/008_sensor_link.sql`
-9. `sql/009_tighten_grants.sql`
-10. `sql/010_sensor_health.sql` (dead sensor flag, adds `sensor_offline` to `bay_status`)
-11. `sql/011_payments.sql` (charge calculation, `get_ticket`, PayHero payment functions)
+1. `backend/sql/001_tables.sql`
+2. `backend/sql/002_policies.sql`
+3. `backend/sql/003_seed.sql`
+4. `backend/sql/004_more_seed.sql`
+5. `backend/sql/005_bay_status_view.sql`
+6. `backend/sql/006_issue_ticket.sql`
+7. `backend/sql/007_reserve_bay.sql`
+8. `backend/sql/008_sensor_link.sql`
+9. `backend/sql/009_tighten_grants.sql`
+10. `backend/sql/010_sensor_health.sql` (dead sensor flag, adds `sensor_offline` to `bay_status`)
+11. `backend/sql/011_payments.sql` (charge calculation, `get_ticket`, PayHero payment functions)
 
 009 removes the default execute grant from the authenticated role on issue_ticket and reserve_bay.
 
@@ -125,15 +125,12 @@ Done and tested:
 
 Remaining, with owners to be decided by the team:
 
-1. [ ] Charge calculation function. The rule decision is pending. The recommended rule is per started hour after the free period. It must use the server clock only.
-2. [ ] M-Pesa payment. Add an Edge Function for the Daraja STK push and a callback endpoint. It needs Safaricom sandbox credentials. The callback is not signed, so accept only callbacks that match a pending payment and make repeated callbacks harmless. Then change the ticket to paid.
-3. [ ] A read function so the ticket page can show its own ticket, including status, bay, times, and amount due, by secret ticket id.
-4. [ ] Live updates. Realtime is not enabled yet. It cannot watch a view, and tickets are locked. Decide between polling `bay_status` and enabling Realtime on a table.
-5. [ ] Flag a car detected in a bay with no ticket. The planned marker belongs in `bay_status`.
-6. [ ] Clean up tickets that stay issued forever when a driver never picks a bay.
-7. [ ] Agree sensor IDs and the serial JSON format with the hardware team. Ask the hardware to resend each bay state every few seconds so a lost update can correct itself.
-8. [ ] Invite the other backend members to the Supabase project. Agree that SQL changes go through one person as numbered files in the `sql` folder.
-9. [ ] Check the 2 minute demo timeout and the placeholder rates before the demo.
+1. [ ] Live updates. Realtime is not enabled yet. The frontend currently polls `bay_status` every 3 seconds.
+2. [ ] Flag a car detected in a bay with no ticket. The planned marker belongs in `bay_status`.
+3. [ ] Clean up tickets that stay issued forever when a driver never picks a bay.
+4. [ ] Agree sensor IDs and the serial JSON format with the hardware team. Ask the hardware to resend each bay state every few seconds so a lost update can correct itself.
+5. [ ] Invite the other backend members to the Supabase project. Agree that SQL changes go through one person as numbered files in the `backend/sql` folder.
+6. [ ] Check the 2 minute demo timeout and the placeholder rates before the demo.
 
 
 ## PayHero payments setup
@@ -141,13 +138,56 @@ Remaining, with owners to be decided by the team:
 Payment code is in `supabase/functions/` (`pay-start`, `pay-status`, `payhero-callback`) and `backend/sql/011_payments.sql`.
 
 1. Create a PayHero account, add an M-Pesa payment channel, and note the channel id and the API username and password.
-2. Set the secrets. Never commit them and never put them in the frontend:
+2. Set the PayHero secrets server-side. Never commit them and never put them in the frontend:
 
 ```sh
 supabase secrets set PAYHERO_API_USERNAME='<USERNAME>' PAYHERO_API_PASSWORD='<PASSWORD>' PAYHERO_CHANNEL_ID='<CHANNEL_ID>' PAYHERO_CALLBACK_SECRET="$(openssl rand -hex 24)"
 ```
 
-3. Deploy: `supabase functions deploy pay-start pay-status payhero-callback`. `config.toml` already turns off JWT checks for `payhero-callback` only.
-4. Test with a small real amount such as KES 1. PayHero has no sandbox. Use the gateway simulator to move a ticket to `exited`.
+3. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` must be available to the Edge Functions. Supabase normally provides these hosted-function values; verify their presence by name only.
+4. Deploy: `supabase functions deploy pay-start pay-status payhero-callback`. `config.toml` already turns off JWT checks for `payhero-callback` only.
+5. If using a custom public HTTPS domain, set the server-side `PAYHERO_CALLBACK_URL` to the public route that forwards to `payhero-callback` and preserves the `secret` query parameter. Otherwise the function uses the Supabase Edge Function URL automatically.
+6. Do not test a real payment until the callback route, secrets and PayHero channel have been verified. PayHero's STK Push documentation does not specify a minimum amount; its payment-button example uses amount 1, but that does not prove that every M-Pesa channel accepts a KES 1 STK transaction.
 
 The amount charged is always computed in the database (`calculate_charge`). The callback body is never trusted: the server asks PayHero for the transaction status before marking anything paid.
+
+### Temporary presentation pricing
+
+Do not apply this to the live database while tickets are active. First record the current rates and confirm that no location has a `reserved`, `parked`, or `exited` ticket. The repository seed rates are West Side Mall 100 KES, Sarit Centre 100 KES, Lanet Fresh Supermarket 50 KES, and Rift Valley Airfield 200 KES.
+
+After saving the actual pre-presentation rates, and only during a controlled presentation window, the update is:
+
+```sql
+begin;
+
+select l.name, l.rate_per_hour_kes,
+       count(t.id) filter (where t.status in ('reserved', 'parked', 'exited')) as active_ticket_count
+from locations l
+left join tickets t on t.location_id = l.id
+where l.name in ('West Side Mall', 'Sarit Centre', 'Lanet Fresh Supermarket', 'Rift Valley Airfield')
+group by l.id, l.name, l.rate_per_hour_kes
+order by l.name;
+
+-- Proceed only when active_ticket_count is zero for every row.
+update locations
+set rate_per_hour_kes = 1
+where name in ('West Side Mall', 'Sarit Centre', 'Lanet Fresh Supermarket', 'Rift Valley Airfield');
+
+commit;
+```
+
+Rollback using the rates recorded before the presentation:
+
+```sql
+begin;
+update locations set rate_per_hour_kes = case name
+  when 'West Side Mall' then 100
+  when 'Sarit Centre' then 100
+  when 'Lanet Fresh Supermarket' then 50
+  when 'Rift Valley Airfield' then 200
+end
+where name in ('West Side Mall', 'Sarit Centre', 'Lanet Fresh Supermarket', 'Rift Valley Airfield');
+commit;
+```
+
+These statements are instructions only; no pricing update is executed by the application task.
