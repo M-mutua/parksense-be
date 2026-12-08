@@ -25,7 +25,10 @@ Deno.serve(async (req) => {
   const payment = Array.isArray(data) ? data[0] : data
 
   try {
-    const callbackUrl = `${requiredEnv('SUPABASE_URL')}/functions/v1/payhero-callback?secret=${encodeURIComponent(requiredEnv('PAYHERO_CALLBACK_SECRET'))}`
+    // PAYHERO_CALLBACK_URL lets a custom domain forward to the payhero-callback function.
+    const callbackBase = Deno.env.get('PAYHERO_CALLBACK_URL')
+      || `${requiredEnv('SUPABASE_URL')}/functions/v1/payhero-callback`
+    const callbackUrl = `${callbackBase}?secret=${encodeURIComponent(requiredEnv('PAYHERO_CALLBACK_SECRET'))}`
     const queued = await sendStkPush({
       amount: Number(payment.amount),
       phone,
